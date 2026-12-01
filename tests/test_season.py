@@ -455,6 +455,19 @@ assert safe.weights[1] == 1 - PLAYOFF_FOCUS, "a dead week keeps only its points 
 # Six wins adrift: nothing left changes anything, so no week is favoured.
 gone = lev({1: (0, 900.0), 2: (6, 900.0), 3: (6, 900.0), 4: (6, 900.0)})
 assert gone.flat and gone.reason, gone
+# A median game makes each week two games. Four wins adrift with three weeks
+# left is out of reach with one game a week and within reach with two.
+strong = {rid: dict(level[rid]) for rid in level}
+strong[1] = {wk: 130.0 for wk in (1, 2, 3, 4, 5)}
+adrift = {1: (0, 900.0), 2: (4, 900.0), 3: (4, 900.0), 4: (4, 900.0)}
+one_game = week_weights([1, 2, 3, 4, 5], 1, adrift, sched, strong,
+                        playoff_start=4, playoff_teams=2, sd=20.0, seasons=3000)
+two_games = week_weights([1, 2, 3, 4, 5], 1, adrift, sched, strong,
+                         playoff_start=4, playoff_teams=2, sd=20.0, seasons=3000, median=True)
+assert one_game.playoff_odds == 0.0, one_game.playoff_odds
+assert two_games.playoff_odds > 0.05 and not two_games.flat, two_games
+print(f"PASS: a median game counts as a second game each week — "
+      f"{two_games.playoff_odds:.0%} from four wins adrift, not 0%")
 # The weights reach the move: the same fill-in is worth more in a heavy week.
 heavy = best_moves(two_wr, bye_horizon, [wr1, wr2, spare], [plugger], limit=5,
                    weights={1: 1.0, 2: 2.0, 3: 1.0})

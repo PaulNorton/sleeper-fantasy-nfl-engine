@@ -13,7 +13,8 @@ round it has to play, and a first-round bye saves a round.
     moves your title odds, through the playoff place and the bye. That comes
     from playing the rest of the regular season out a few thousand times. It is
     then scaled by how close the game is: a point matters most when the two
-    lineups project level.
+    lineups project level. In a league that also plays the median, each week
+    is two games, and a point counts towards both.
   - A **playoff week** is worth the chance you are still playing in it, times
     the chance you win every round after it.
 
@@ -113,13 +114,15 @@ def week_weights(
     sd: float = TEAM_SD,
     seasons: int = SEASONS,
     seed: int = 0,
+    median: bool = False,
 ) -> Leverage:
     """Weight each of `weeks` by what it decides for roster `me`.
 
     `records` is roster_id -> (wins so far with a tie as half, points for).
     `schedule` is week -> the games still to play in it. `means` is roster_id
     -> week -> projected lineup points; a week with no projection uses the
-    team's average over the weeks that have one.
+    team's average over the weeks that have one. With `median`, every team
+    also plays the league median each week: the top half of scorers win it.
     """
     if not weeks:
         return flat(weeks)
@@ -144,19 +147,24 @@ def week_weights(
     with_bye, without = 0.5 ** (rounds - 1), 0.5 ** rounds
     rng = random.Random(seed)
     made = bye = 0
-    won: dict[int, list[float]] = {wk: [] for wk in regular}
-    lost: dict[int, list[float]] = {wk: [] for wk in regular}
+    # Title odds by how many of the week's games you won: 0-1, or 0-2 with a median game.
+    by_wins: dict[int, dict[int, list[float]]] = {wk: {} for wk in regular}
+    top_half = len(teams) // 2
     for _ in range(seasons):
         wins = {rid: records[rid][0] for rid in teams}
         scored = {rid: records[rid][1] for rid in teams}
-        mine: dict[int, bool] = {}
+        mine: dict[int, int] = {}
         for wk in regular:
             score = {rid: rng.gauss(mean(rid, wk), sd) for rid in teams}
+            mine[wk] = 0
             for a, b in schedule.get(wk, []):
                 winner = a if score[a] > score[b] else b
                 wins[winner] += 1
-                if me in (a, b):
-                    mine[wk] = winner == me
+                mine[wk] += winner == me
+            if median:
+                for rid in sorted(teams, key=score.get, reverse=True)[:top_half]:
+                    wins[rid] += 1
+                    mine[wk] += rid == me
             for rid in teams:
                 scored[rid] += score[rid]
         order = sorted(teams, key=lambda rid: (-wins[rid], -scored[rid]))
@@ -164,19 +172,29 @@ def week_weights(
         title = with_bye if place <= byes else without if place <= playoff_teams else 0.0
         made += place <= playoff_teams
         bye += place <= byes
-        for wk, result in mine.items():
-            (won if result else lost)[wk].append(title)
+        for wk, n in mine.items():
+            by_wins[wk].setdefault(n, []).append(title)
     p_made, p_bye = made / seasons, bye / seasons
 
     raw: dict[int, float] = {}
     for wk in weeks:
-        if wk in won:
-            if min(len(won[wk]), len(lost[wk])) < MIN_SPLIT:
-                raw[wk] = 0.0            # the game is not in doubt
+        if wk in by_wins:
+            # What one more win that week is worth, from each pair of neighbouring
+            # win counts seen often enough to believe.
+            seen = by_wins[wk]
+            steps = [statistics.mean(seen[n + 1]) - statistics.mean(seen[n])
+                     for n in range(2)
+                     if min(len(seen.get(n, [])), len(seen.get(n + 1, []))) >= MIN_SPLIT]
+            if not steps:
+                raw[wk] = 0.0            # the games are not in doubt
                 continue
             rival = next(b if a == me else a for a, b in schedule[wk] if me in (a, b))
-            swing = statistics.mean(won[wk]) - statistics.mean(lost[wk])
-            raw[wk] = max(0.0, swing) * _density(mean(me, wk) - mean(rival, wk), sd)
+            reach = _density(mean(me, wk) - mean(rival, wk), sd)
+            if median:
+                # The median game is lost to whoever scores the last place in the top half.
+                others = sorted((mean(rid, wk) for rid in teams if rid != me), reverse=True)
+                reach += _density(mean(me, wk) - others[top_half - 1], sd)
+            raw[wk] = max(0.0, statistics.mean(steps)) * reach
         elif wk <= final:
             rnd = wk - playoff_start + 1
             # Still playing in this round: a bye team sits out the first and is
@@ -253,6 +271,7 @@ def league_leverage(client, league, rosters: list[dict], me: int, horizon) -> Le
             for r in rosters
         }
         return week_weights(weeks, me, records, schedule, means, playoff_start,
-                            playoff_teams, sd=score_spread(history))
+                            playoff_teams, sd=score_spread(history),
+                            median=bool(int(settings.get("league_average_match") or 0)))
     except Exception as exc:  # a network failure must not take the run with it
         return flat(weeks, f"the standings could not be read ({exc})")
