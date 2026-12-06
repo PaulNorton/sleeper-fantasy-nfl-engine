@@ -125,7 +125,10 @@ class SleeperClient:
         return self._get(f"{V1}/league/{league_id}/users", ttl=600) or []
 
     def league_rosters(self, league_id: str) -> list[dict]:
-        return self._get(f"{V1}/league/{league_id}/rosters", ttl=300) or []
+        # Live: a cached or CDN copy can predate the lineup you just saved or
+        # the player you just released, and the advice is then about a roster
+        # you no longer have.
+        return self._live(f"{V1}/league/{league_id}/rosters") or []
 
     def matchups(self, league_id: str, week: int, ttl: float = 300) -> list[dict]:
         """One week's pairings and scores. A future week has the pairings only."""

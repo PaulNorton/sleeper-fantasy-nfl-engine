@@ -79,6 +79,9 @@ changes every recommendation, so they are commented and grouped:
   the copy from before it. `SleeperClient._live` adds a unique query parameter
   to reach the origin; a client `Cache-Control: no-cache` is ignored. Use it for
   anything that must reflect the last pick, and nothing else.
+- **`/league/{id}/rosters` has the same CDN lag**, and a lineup saved or a
+  player released minutes ago is missing from the edge copy. `league_rosters`
+  goes through `_live` for that reason.
 - **Sleeper user lookup takes a username handle, not an email**, and returns
   `200 null` rather than a 404 for a miss.
 - **Monte Carlo noise is the usual cause of a surprising ranking.** Simulating
