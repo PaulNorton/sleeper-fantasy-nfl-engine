@@ -32,12 +32,14 @@ from .waivers import (
     WORTH_DOING,
     bench_locked,
     droppable_ids,
+    forced_drops,
     ir_moves,
     load_horizon,
     locked_teams,
     open_roster_spots,
     plan_moves,
     remaining_weeks,
+    roster_overflow,
     shortlist_free_agents,
     simulate,
     stream_floors,
@@ -596,10 +598,22 @@ def waivers(
         with console.status(f"simulating {sims} seasons…"):
             runs = simulate(horizon, {p.player_id for p in roster + pool}, sims)
             to_ir = ir_moves(sess.league, row, horizon.status)
-            spare = open_roster_spots(sess.league, row) + len(to_ir)
+            payable = droppable_ids(row) - set(to_ir)
+            # Over the limit, the releases come first: Sleeper accepts no other
+            # change until they are made. An IR move counts towards them.
+            over = roster_overflow(sess.league, row) - len(to_ir)
+            released = []
+            if over > 0:
+                released = forced_drops(sess.league, horizon, roster, over, droppable=payable,
+                                        runs=runs, floors=floors, weights=leverage.weights)
+                gone = {p.player_id for p, _ in released}
+                roster = [p for p in roster if p.player_id not in gone]
+                payable -= gone
+            spare = max(0, open_roster_spots(sess.league, row) + len(to_ir)
+                        - roster_overflow(sess.league, row))
             moves, steps = plan_moves(
                 sess.league, horizon, roster, pool, spare_spots=spare, limit=limit,
-                droppable=droppable_ids(row) - set(to_ir), runs=runs, floors=floors,
+                droppable=payable, runs=runs, floors=floors,
                 weights=leverage.weights, rivals=rivals, trending=trending,
             )
 
@@ -618,6 +632,13 @@ def waivers(
             )
         console.print(ui.week_outlook(sess.league, horizon, roster))
         console.print(ui.leverage_note(leverage))
+        if released:
+            names = " and ".join(f"{p.name} (costs {cost:.1f})" for p, cost in released)
+            console.print(
+                f"[bold red]Your roster is {len(released)} over its limit.[/] Sleeper blocks "
+                f"every change, lineup included, until you release {len(released)}. "
+                f"[bold]Release {names} first.[/] The moves below assume you have."
+            )
         if locked:
             console.print(
                 f"[dim]{locked} free agents have already played this week; "

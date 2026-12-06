@@ -728,6 +728,21 @@ def open_roster_spots(league: LeagueSettings, roster_row: dict | None) -> int:
     return max(0, active_slots - len(held))
 
 
+def roster_overflow(league: LeagueSettings, roster_row: dict | None) -> int:
+    """Players held beyond the active roster spots. IR and taxi stashes do not count.
+
+    Sleeper lets a roster go over its limit - a player activated from IR with no
+    spot to return to - and then blocks every change, lineup included, until
+    enough players are released. `open_roster_spots` reads such a roster as full.
+    """
+    if not roster_row:
+        return 0
+    active_slots = sum(1 for slot in league.roster_positions if slot not in ("IR", "TAXI"))
+    parked = _parked(roster_row)
+    held = [pid for pid in (roster_row.get("players") or []) if str(pid) not in parked]
+    return max(0, len(held) - active_slots)
+
+
 def droppable_ids(roster_row: dict | None) -> set[str]:
     """Players whose release frees an active roster spot.
 
@@ -1015,6 +1030,38 @@ class _Lineups:
         """Average change per week across the runs."""
         n = len(self.runs.points)
         return {wk: sum(cells[i :: self.n_weeks]) / n for i, wk in enumerate(self.runs.weeks)}
+
+
+def forced_drops(
+    league: LeagueSettings,
+    horizon: Horizon,
+    roster: list[Player],
+    count: int,
+    droppable: set[str] | None = None,
+    runs: Runs | None = None,
+    floors: dict[int, dict[str, float]] | None = None,
+    weights: dict[int, float] | None = None,
+) -> list[tuple[Player, float]]:
+    """The `count` players cheapest to release, each with what he costs.
+
+    For a roster over its limit, where releases must come before any signing.
+    Taken one at a time: the second release is priced on the roster the first
+    one leaves, since two backups at one position cover for each other.
+    """
+    evaluator = LineupEvaluator.from_league(league, {})
+    if runs is None:
+        runs = Runs.single(horizon, {p.player_id for p in roster})
+    current, out = list(roster), []
+    for _ in range(count):
+        lineups = _Lineups(evaluator, runs, current, floors, weights)
+        priced = [(-_total(lineups.by_week(lineups.drop(p))), p) for p in current
+                  if droppable is None or p.player_id in droppable]
+        if not priced:
+            break
+        cost, player = min(priced, key=lambda e: e[0])
+        out.append((player, cost))
+        current = [p for p in current if p.player_id != player.player_id]
+    return out
 
 
 def best_moves(

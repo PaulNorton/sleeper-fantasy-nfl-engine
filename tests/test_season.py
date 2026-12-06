@@ -23,6 +23,7 @@ from sleeper_fantasy_nfl_engine.waivers import (
     Horizon,
     best_moves,
     droppable_ids,
+    forced_drops,
     horizon_value,
     open_roster_spots,
     open_slots,
@@ -39,6 +40,7 @@ from sleeper_fantasy_nfl_engine.waivers import (
     plan_moves,
     load_horizon,
     remaining_weeks,
+    roster_overflow,
     shortlist_free_agents,
     simulate,
     stream_floors,
@@ -489,6 +491,16 @@ ir_league = make_league(positions=["WR", "WR", "BN", "IR"])
 assert open_roster_spots(ir_league, {"players": ["a", "b", "c"], "reserve": []}) == 0
 assert open_roster_spots(ir_league, {"players": ["a", "b", "c"], "reserve": ["c"]}) == 1
 print("PASS: an IR stash frees an active roster spot")
+
+# 11a - a roster over its limit reads as full to open_roster_spots, so the
+# overflow is counted on its own, and the release priced: in a two-receiver
+# league the running back never starts, so he is the one to let go.
+assert roster_overflow(ir_league, {"players": ["a", "b", "c", "d"], "reserve": []}) == 1
+assert roster_overflow(ir_league, {"players": ["a", "b", "c", "d"], "reserve": ["d"]}) == 0
+assert open_roster_spots(ir_league, {"players": ["a", "b", "c", "d"], "reserve": []}) == 0
+forced = forced_drops(two_wr, upgrade_horizon, [wr1, wr2, spare], 1)
+assert [p.player_id for p, _ in forced] == ["spare_rb"] and forced[0][1] == 0.0, forced
+print("PASS: a roster over its limit is caught, and the cheapest release named")
 
 # 11b - and for the same reason he is never the drop that pays for a signing:
 # releasing him frees the IR slot, not the bench spot the new player needs.
