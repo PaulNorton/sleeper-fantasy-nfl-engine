@@ -12,7 +12,7 @@ whether it is a real edge or a coin flip, which a single projection cannot.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .draft import fill_roster
 from .league import LeagueSettings
@@ -64,7 +64,10 @@ def optimal_lineup(
 
 
 def find_swaps(
-    league: LeagueSettings, roster: list[Player], current_starter_ids: set[str]
+    league: LeagueSettings,
+    roster: list[Player],
+    current_starter_ids: set[str],
+    locked: set[str] | None = None,
 ) -> list[Swap]:
     """Where the optimal lineup differs from the one Sleeper has saved.
 
@@ -73,8 +76,22 @@ def find_swaps(
     identity (which literal FLEX) is not tracked - two lineups can agree on
     every player and still disagree on which numbered slot he sits in, which
     is not a decision anyone needs to see.
+
+    `locked` are players whose game has kicked off. Sleeper will not move
+    them: a locked starter keeps his slot and a locked bench player stays on
+    the bench, so the rest of the lineup is chosen around them.
     """
-    seated, _bench = fill_roster(league, roster)
+    locked = locked or set()
+    # A locked starter is seated ahead of anyone the greedy fill could prefer;
+    # a locked bench player is not offered a slot at all.
+    pinned = max((p.points for p in roster), default=0.0) + 1.0
+    candidates = [
+        replace(p, points=p.points + pinned)
+        if p.player_id in locked and p.player_id in current_starter_ids else p
+        for p in roster
+        if p.player_id not in locked or p.player_id in current_starter_ids
+    ]
+    seated, _bench = fill_roster(league, candidates)
     optimal_ids = {p.player_id for lst in seated.values() for p in lst}
     by_id = {p.player_id: p for p in roster}
 

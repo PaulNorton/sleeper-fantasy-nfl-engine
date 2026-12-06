@@ -484,7 +484,18 @@ def lineup(
             console.print(
                 "[yellow]No expert consensus for this week — Sleeper projections only.[/]"
             )
-        swaps = find_swaps(sess.league, roster, sess.my_starter_ids())
+        # A player whose game has kicked off cannot be moved in either direction.
+        locked: set[str] = set()
+        if wk == current:
+            try:
+                kicked_off = locked_teams(client, sess.season, wk)
+            except SleeperError:
+                kicked_off = set()
+            locked = {p.player_id for p in roster if p.team in kicked_off}
+        if locked:
+            names = ", ".join(sorted(p.name for p in roster if p.player_id in locked))
+            console.print(f"[dim]Already played, so they stay where they are: {names}.[/]")
+        swaps = find_swaps(sess.league, roster, sess.my_starter_ids(), locked=locked)
         if not swaps:
             console.print(f"[green]Your week {wk} lineup already matches the optimiser.[/]")
             raise typer.Exit(0)

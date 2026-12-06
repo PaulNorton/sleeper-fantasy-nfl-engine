@@ -254,6 +254,15 @@ agree = find_swaps(one_wr, [starter, bench_star], current_starter_ids={bench_sta
 assert agree == [], agree
 print("PASS: find_swaps does not touch a slot that is already right")
 
+# 6a - a player whose game has kicked off cannot move. The better bench
+# player has played, so he stays benched; a starter who has played keeps
+# his slot even against a better player still to play.
+assert not find_swaps(one_wr, roster_players, {starter.player_id},
+                      locked={bench_star.player_id})
+assert not find_swaps(one_wr, roster_players, {starter.player_id},
+                      locked={starter.player_id})
+print("PASS: find_swaps leaves a player whose game has kicked off where he is")
+
 # 7 - the bye-week case, which is the whole point of scoring week by week.
 # A two-WR league, three weeks left, and both receivers are on bye in week 2
 # (absent from that week's board). A free agent who plays week 2 should be
