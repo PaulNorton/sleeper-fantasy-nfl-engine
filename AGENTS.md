@@ -44,7 +44,8 @@ changes every recommendation, so they are commented and grouped:
 - `changes.py` - how far a projection has to move before `alerts` flags it.
 - `waivers.py` - what a move has to be worth before it is worth making, what
   the wire is worth in a later week (`STREAM_RANK`, `STREAM_SHARE`), how fast
-  an injury designation fades (`STATUS_LINGER`), what counts as a contested
+  an injury designation fades (`STATUS_LINGER`), when a designation stops
+  being last week's (`FINAL_REPORT_DAYS`), what counts as a contested
   free agent, and the FAAB bid. The injury, transfer and drift numbers in the
   same file are fitted, by `tests/calibrate_weekly.py`; do not hand-tune them.
 - `standings.py` - `PLAYOFF_FOCUS`, how far a week's weight leans towards
@@ -106,6 +107,11 @@ changes every recommendation, so they are commented and grouped:
 - **Sleeper's weekly projection already leaves out the weeks a player is
   expected to miss.** A missing week for an injured player is a forecast, not
   a gap. Discount only the weeks Sleeper still projects.
+- **A game designation describes one game.** Until a team's final injury
+  report, two days before kickoff, a player's Out or Questionable is last
+  week's. `carried_teams` finds those teams, and their tags are priced one
+  week on, through `STATUS_LINGER`. IR, PUP, NA and Sus last weeks and are
+  never carried.
 - **`gms_active` is set on stat lines for players on injured reserve.** Use
   `gp` to tell whether a player played.
 - **Every unfilled slot in a later week is worth the wire, not zero.** Only

@@ -273,6 +273,8 @@ def load_week_points(
     ttl: float | None = None,
     consensus: list[Consensus] | None = None,
     consensus_weight: float = WEEKLY_CONSENSUS_WEIGHT,
+    carried_teams: set[str] | None = None,
+    carried_discount=None,
 ) -> list[Player]:
     """One week's projected points, scored with the league's own settings.
 
@@ -302,6 +304,10 @@ def load_week_points(
     today's Questionable tag says little about week 14. `waivers.load_horizon`
     loads later weeks with no discount at all and applies its own, which fades
     week by week.
+
+    `carried_teams` are teams whose final injury report for this week is not
+    out yet. Their players' designations are still last week's, so they take
+    `carried_discount` instead - see `waivers.carried_teams`.
     """
     scoring = league.scoring_settings
     fmt = league.scoring_format
@@ -317,7 +323,9 @@ def load_week_points(
     if consensus:
         blend_ranks(result, consensus, consensus_weight, unranked_last=True)
     for p in result:
-        p.points = round(p.points * status_discount(p.injury_status), 1)
+        carried = carried_teams and carried_discount and p.team in carried_teams
+        discount = carried_discount if carried else status_discount
+        p.points = round(p.points * discount(p.injury_status), 1)
     return result
 
 

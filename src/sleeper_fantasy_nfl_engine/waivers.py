@@ -196,6 +196,15 @@ INJURY_PERSISTENCE = {"QB": 0.75, "RB": 0.80, "WR": 0.76, "TE": 0.72, "K": 0.89}
 STATUS_LINGER = {"IR": 0.85, "PUP": 0.85, "NA": 0.8, "Sus": 0.8}
 DEFAULT_LINGER = 0.5
 
+# Days before kickoff that a team's final injury report sets its game status:
+# Friday for a Sunday game, Saturday for Monday. Before then a designation is
+# the one from last week's game, and the coming game is a week after it, not
+# the game it describes. A judgement call on the report calendar.
+FINAL_REPORT_DAYS = 2
+
+# Designations that last weeks, not a game. These are never carried over.
+LONG_TERM = ("IR", "PUP", "NA", "Sus")
+
 # How far the rest-of-season blend may move a player's weeks, up or down. The
 # blend sets his total and Sleeper's weeks carry it, so the experts may double
 # Sleeper's number or halve it, and no more.
@@ -257,6 +266,9 @@ class Horizon:
     healthy: dict[int, dict[str, float]] = field(default_factory=dict)
     # player_id -> today's injury designation, for players who carry one.
     status: dict[str, str] = field(default_factory=dict)
+    # Players whose designation is from last week's game: their team's final
+    # report for the coming game is not out yet. See `carried_teams`.
+    carried: set[str] = field(default_factory=set)
     # Everyone with a projection in any week left, by player_id.
     players: dict[str, Player] = field(default_factory=dict)
     # player_id -> FantasyPros positional rank, this week and rest of season.
@@ -385,6 +397,28 @@ def _no_discount(_status: str | None) -> float:
     return 1.0
 
 
+def carried_teams(client: SleeperClient, season: str, week: int, today=None) -> set[str]:
+    """Teams whose final injury report for `week` is not out yet.
+
+    Their players' game designations still describe last week's game.
+    """
+    import datetime as dt
+
+    today = today or dt.date.today()
+    teams: set[str] = set()
+    for game in client.schedule(season, ttl=86400):
+        if str(game.get("week")) != str(week) or not game.get("date"):
+            continue
+        if (dt.date.fromisoformat(game["date"]) - today).days > FINAL_REPORT_DAYS:
+            teams.update(t for t in (game.get("home"), game.get("away")) if t)
+    return teams
+
+
+def carried_availability(status: str | None) -> float:
+    """Chance a player plays this week when his designation is last week's."""
+    return availability(status, 0 if status in LONG_TERM else 1)
+
+
 def availability(status: str | None, weeks_ahead: int) -> float:
     """Chance a player with this designation plays, `weeks_ahead` from now."""
     out_now = 1.0 - weekly_injury_multiplier(status)
@@ -478,18 +512,26 @@ def load_horizon(
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         raw = dict(pool.map(one, season_weeks))
+    try:
+        stale = carried_teams(client, season, imminent)
+    except Exception:
+        stale = set()
     near = load_week_points(client, league, season, imminent,
-                            consensus=weekly_rows or None, ttl=3600)
+                            consensus=weekly_rows or None, ttl=3600,
+                            carried_teams=stale, carried_discount=carried_availability)
 
     players: dict[str, Player] = {p.player_id: p for p in near}
     for week in season_weeks:
         for p in raw[week]:
             players.setdefault(p.player_id, p)
     status = {pid: p.injury_status for pid, p in players.items() if p.injury_status}
+    carried = {pid for pid in status
+               if players[pid].team in stale and status[pid] not in LONG_TERM}
     ahead = {week: week - imminent for week in season_weeks}
 
     def plays(pid: str, week: int) -> float:
-        return availability(status.get(pid), ahead[week])
+        # A carried designation describes the game before the imminent one.
+        return availability(status.get(pid), ahead[week] + (pid in carried))
 
     # Sleeper's own expected total for the rest of the season.
     total: dict[str, float] = {}
@@ -534,6 +576,7 @@ def load_horizon(
         sleeper_only=sleeper_only,
         healthy=healthy,
         status=status,
+        carried=carried,
         players=players,
         week_rank=_expert_ranks(near, weekly_rows),
         ros_rank=_expert_ranks(seats, ros_rows),
@@ -611,8 +654,12 @@ def simulate(
     base = [[horizon.healthy.get(wk, horizon.points.get(wk, {})).get(pid) for pid in order]
             for wk in later]
     # Chance each player misses the imminent game, and how sticky that is.
-    out_now = [1.0 - weekly_injury_multiplier(horizon.status.get(pid)) for pid in order]
     linger = [STATUS_LINGER.get(horizon.status.get(pid, ""), DEFAULT_LINGER) for pid in order]
+    out_now = [1.0 - weekly_injury_multiplier(horizon.status.get(pid)) for pid in order]
+    # A designation from last week's game: out of the imminent one only if the
+    # absence lingers.
+    out_now = [o * l if pid in horizon.carried else o
+               for pid, o, l in zip(order, out_now, linger)]
     info = [horizon.info.get(pid, ("", None)) for pid in order]
     mates = [[col[m] for m in units.get((team, pos), ()) if m != pid] if team else []
              for pid, (pos, team) in zip(order, info)]
@@ -790,12 +837,15 @@ def ir_stuck(
 
 
 def ir_moves(
-    league: LeagueSettings, roster_row: dict | None, status: dict[str, str]
+    league: LeagueSettings, roster_row: dict | None, status: dict[str, str],
+    playing: set[str] = frozenset(),
 ) -> list[str]:
     """Players on your active roster who could go to injured reserve today.
 
     Each one frees an active spot, so a signing needs no drop. Limited to the
     reserve slots you have open and to the designations this league accepts.
+    `playing` are players expected to play the coming game whatever their tag
+    says; parking one would cost a drop to bring him back.
     """
     if not roster_row:
         return []
@@ -807,7 +857,8 @@ def ir_moves(
         return []
     active = droppable_ids(roster_row)
     return [str(pid) for pid in (roster_row.get("players") or [])
-            if str(pid) in active and ir_eligible(league, status.get(str(pid)))][:spare]
+            if str(pid) in active and str(pid) not in playing
+            and ir_eligible(league, status.get(str(pid)))][:spare]
 
 
 def locked_teams(client: SleeperClient, season: str, week: int) -> set[str]:

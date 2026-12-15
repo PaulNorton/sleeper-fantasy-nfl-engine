@@ -31,6 +31,9 @@ from .waivers import (
     TIMING_SLACK,
     WORTH_DOING,
     bench_locked,
+    carried_availability,
+    carried_teams,
+    LONG_TERM,
     droppable_ids,
     forced_drops,
     ir_moves,
@@ -467,9 +470,18 @@ def lineup(
                 pass
 
         rostered_ids = {str(pid) for pid in (row.get("players") or [])}
+        # Before a team's final injury report its players' tags are last week's.
+        stale: set[str] = set()
+        if wk == current:
+            try:
+                stale = carried_teams(client, sess.season, wk)
+            except SleeperError:
+                stale = set()
         week_points = {
             p.player_id: p
-            for p in load_week_points(client, sess.league, sess.season, wk, consensus=rows)
+            for p in load_week_points(client, sess.league, sess.season, wk, consensus=rows,
+                                      carried_teams=stale,
+                                      carried_discount=carried_availability)
         }
         roster = [week_points[pid] for pid in rostered_ids if pid in week_points]
         # Anyone the weekly feed has nothing for (a bye, an untracked backup)
@@ -493,6 +505,13 @@ def lineup(
             except SleeperError:
                 kicked_off = set()
             locked = {p.player_id for p in roster if p.team in kicked_off}
+        tagged = sorted(f"{p.name} ({p.injury_status})" for p in roster
+                        if p.injury_status and p.injury_status not in LONG_TERM
+                        and p.team in stale)
+        if tagged:
+            console.print(f"[dim]Final injury reports not out yet, so these tags are last "
+                          f"week's and priced as a chance he misses again: "
+                          f"{', '.join(tagged)}.[/]")
         if locked:
             names = ", ".join(sorted(p.name for p in roster if p.player_id in locked))
             console.print(f"[dim]Already played, so they stay where they are: {names}.[/]")
@@ -615,7 +634,11 @@ def waivers(
             if stuck:
                 row = {**row, "reserve": [pid for pid in (row.get("reserve") or [])
                                           if str(pid) not in stuck]}
-            to_ir = ir_moves(sess.league, row, horizon.status)
+            # A tag from last week's game on a player Sleeper projects to play
+            # this week: he is expected back, so not parked.
+            playing = {pid for pid in horizon.carried
+                       if horizon.points.get(horizon_weeks[0], {}).get(pid, 0.0) > 0}
+            to_ir = ir_moves(sess.league, row, horizon.status, playing)
             payable = droppable_ids(row) - set(to_ir)
             # Over the limit, the releases come first: Sleeper accepts no other
             # change until they are made. An IR move counts towards them.

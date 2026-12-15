@@ -35,6 +35,8 @@ from sleeper_fantasy_nfl_engine.waivers import (
     Runs,
     _Lineups,
     availability,
+    carried_availability,
+    carried_teams,
     bench_locked,
     ir_moves,
     ir_stuck,
@@ -554,6 +556,28 @@ stuck_row = {"players": ["a", "b", "c"], "reserve": ["b", "c"]}
 assert ir_stuck(stash, stuck_row, {"b": "IR"}, known={"a", "b", "c"}) == ["c"]
 assert ir_stuck(stash, stuck_row, {"b": "IR"}, known={"a", "b"}) == []
 print("PASS: a player on IR without a qualifying designation is caught")
+
+# 11c3 - before a team's final injury report, a tag is last week's. The
+# coming game is one week on from the game it describes, so Out means a
+# chance he misses again, not a certain absence; IR is never carried. A
+# player expected to play is not parked on IR.
+import datetime as _dt
+
+
+class _Schedule:
+    def schedule(self, season, ttl=0):
+        return [{"week": 15, "date": "2026-12-20", "home": "DET", "away": "MIN"},
+                {"week": 15, "date": "2026-12-17", "home": "LAR", "away": "SEA"},
+                {"week": 14, "date": "2026-12-13", "home": "KC", "away": "CIN"}]
+
+
+assert carried_teams(_Schedule(), "2026", 15, today=_dt.date(2026, 12, 15)) == {"DET", "MIN"}
+assert carried_teams(_Schedule(), "2026", 15, today=_dt.date(2026, 12, 18)) == set()
+assert carried_availability("Out") == availability("Out", 1) > 0.4, carried_availability("Out")
+assert carried_availability("IR") == availability("IR", 0) == 0.0
+assert ir_moves(stash, bench_row, {"c": "Out"}, playing={"c"}) == []
+assert ir_moves(stash, bench_row, {"c": "Out"}) == ["c"]
+print("PASS: a tag from last week's game is priced as a chance of missing again")
 
 # 11d - a free agent whose game has kicked off cannot score for you this
 # week, so he is valued from next week. Your own players are left alone.
