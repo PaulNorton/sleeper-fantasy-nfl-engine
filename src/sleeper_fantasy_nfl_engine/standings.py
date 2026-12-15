@@ -222,6 +222,34 @@ def week_weights(
                     playoff_weeks=playoff_weeks)
 
 
+def playoff_weights(
+    weeks: list[int], me: int, bracket: list[dict], playoff_start: int, final: int
+) -> Leverage:
+    """Weights once the playoffs have begun, from Sleeper's winners bracket.
+
+    Every playoff game is a coin flip, so a team still in the bracket is as
+    likely to need a point in one round as in any other: the chance of still
+    playing halves each round, and the rounds left to win halve with it. A
+    week counts in full, then, unless it cannot count at all - a round you
+    sit out on a bye, any week after you are knocked out, or after the final.
+    """
+    if any(m.get("l") == me for m in bracket):
+        return Leverage(weights={wk: 0.0 for wk in weeks},
+                        reason="you are out of the title race")
+    placed = {int(m["r"]) for m in bracket if me in (m.get("t1"), m.get("t2"))}
+    later = max(placed, default=0)
+    weights = {}
+    for wk in weeks:
+        rnd = wk - playoff_start + 1
+        # Not in this round's games, but already seated in a later one: a bye.
+        bye = rnd not in placed and rnd < later
+        weights[wk] = 0.0 if wk > final or bye else 1.0
+    byes = [wk for wk in weeks if weights[wk] == 0.0 and wk <= final]
+    return Leverage(weights=weights, playoff_weeks=[wk for wk in weeks if wk <= final],
+                    reason=f"your bye in week {byes[0]} counts for nothing" if byes else
+                    "the playoffs are under way")
+
+
 def league_leverage(client, league, rosters: list[dict], me: int, horizon) -> Leverage:
     """Read the standings and schedule from Sleeper and weight `horizon.weeks`.
 
@@ -241,6 +269,13 @@ def league_leverage(client, league, rosters: list[dict], me: int, horizon) -> Le
         return flat(weeks, "this league plays two-week playoff rounds")
     playoff_start = int(settings.get("playoff_week_start") or 0)
     playoff_teams = int(settings.get("playoff_teams") or 0)
+    if playoff_start and weeks[0] >= playoff_start and playoff_teams >= 2:
+        final = playoff_start + max(1, math.ceil(math.log2(playoff_teams))) - 1
+        try:
+            return playoff_weights(weeks, me, client.winners_bracket(league.league_id),
+                                   playoff_start, final)
+        except Exception as exc:  # a network failure must not take the run with it
+            return flat(weeks, f"the playoff bracket could not be read ({exc})")
     try:
         records: dict[int, tuple[float, float]] = {}
         for r in rosters:

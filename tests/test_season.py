@@ -46,7 +46,7 @@ from sleeper_fantasy_nfl_engine.waivers import (
     simulate,
     stream_floors,
 )
-from sleeper_fantasy_nfl_engine.standings import PLAYOFF_FOCUS, week_weights
+from sleeper_fantasy_nfl_engine.standings import PLAYOFF_FOCUS, playoff_weights, week_weights
 from harness import make_league
 
 league = make_league()
@@ -486,6 +486,21 @@ heavy = best_moves(two_wr, bye_horizon, [wr1, wr2, spare], [plugger], limit=5,
 assert abs(heavy[0].gain - 2.0 * alone[0].gain) < 1e-9, (heavy[0].gain, alone[0].gain)
 print(f"PASS: weeks are weighted by what they decide — final ×{safe.weights[4]:.1f} "
       f"when safe, ×{bubble.weights[4]:.1f} on the bubble")
+
+# 9f - in the playoffs every round counts the same, except one you sit out
+# on a bye and any after you are knocked out. Six teams, rounds in weeks
+# 15-17; roster 6 has a bye, roster 4 plays in round one.
+bracket = [
+    {"r": 1, "m": 1, "t1": 4, "t2": 1}, {"r": 1, "m": 2, "t1": 9, "t2": 3},
+    {"r": 2, "m": 3, "t1": 10, "t2": None, "t2_from": {"w": 1}},
+    {"r": 2, "m": 4, "t1": 6, "t2": None, "t2_from": {"w": 2}},
+    {"r": 3, "m": 6, "t1": None, "t2": None, "t1_from": {"w": 3}, "t2_from": {"w": 4}},
+]
+assert playoff_weights([15, 16, 17], 6, bracket, 15, 17).weights == {15: 0.0, 16: 1.0, 17: 1.0}
+assert playoff_weights([15, 16, 17], 4, bracket, 15, 17).weights == {15: 1.0, 16: 1.0, 17: 1.0}
+out = [dict(bracket[0], w=1, l=4)] + bracket[1:]
+assert playoff_weights([16, 17], 4, out, 15, 17).weights == {16: 0.0, 17: 0.0}
+print("PASS: a playoff bye, and every week after elimination, counts for nothing")
 
 # 10 - shortlisting keeps the best of every position, not just the best overall.
 many = [mk(f"wr{i}", "WR", 0.0) for i in range(30)] + [mk("lone_te", "TE", 0.0)]

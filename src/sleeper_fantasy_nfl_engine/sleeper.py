@@ -175,6 +175,9 @@ class SleeperClient:
             ttl = 3600 if week is not None else 21600
         return self._get(url, params=params, ttl=ttl) or []
 
+    def winners_bracket(self, league_id: str) -> list[dict]:
+        return self._get(f"{V1}/league/{league_id}/winners_bracket", ttl=300) or []
+
     def schedule(self, season: str, ttl: float = 604800) -> list[dict]:
         """Every regular season game. Used to work out bye weeks."""
         return self._get(f"{V2}/schedule/nfl/regular/{season}", ttl=ttl) or []

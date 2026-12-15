@@ -283,6 +283,13 @@ def leverage_note(leverage) -> Text:
     if leverage.flat:
         why = f" ({leverage.reason})" if leverage.reason else ""
         return Text(f"Every week counts the same{why}.", style="dim")
+    if leverage.playoff_odds is None:
+        # Playoff weeks: each counts in full or not at all.
+        counted = [wk for wk, w in sorted(leverage.weights.items()) if w > 0]
+        if not counted:
+            return Text(f"No week left counts ({leverage.reason}).", style="yellow")
+        return Text(f"Only weeks {', '.join(map(str, counted))} count ({leverage.reason}).",
+                    style="dim")
     def pct(p: float) -> str:
         # Never round a chance that is not settled up to settled.
         return ">99%" if 0.995 <= p < 1 else "<1%" if 0 < p < 0.005 else f"{p:.0%}"
