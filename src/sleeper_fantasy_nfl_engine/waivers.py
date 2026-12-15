@@ -768,6 +768,27 @@ IR_SETTING = {
 }
 
 
+def ir_eligible(league: LeagueSettings, tag: str | None) -> bool:
+    """Whether this league lets a player with designation `tag` sit on injured reserve."""
+    return tag in ("IR", "PUP") or bool(tag and league.settings.get(IR_SETTING.get(tag, "")))
+
+
+def ir_stuck(
+    league: LeagueSettings, roster_row: dict | None, status: dict[str, str],
+    known: set[str],
+) -> list[str]:
+    """Players on your injured reserve who no longer qualify for it.
+
+    Sleeper blocks every add until each one is activated or released. Only
+    players in `known` - those with a current projection, so a current
+    designation - are judged; anyone else is given the benefit of the doubt.
+    """
+    if not roster_row:
+        return []
+    return [str(pid) for pid in (roster_row.get("reserve") or [])
+            if str(pid) in known and not ir_eligible(league, status.get(str(pid)))]
+
+
 def ir_moves(
     league: LeagueSettings, roster_row: dict | None, status: dict[str, str]
 ) -> list[str]:
@@ -785,13 +806,8 @@ def ir_moves(
     if spare <= 0:
         return []
     active = droppable_ids(roster_row)
-
-    def eligible(pid: str) -> bool:
-        tag = status.get(pid)
-        return tag in ("IR", "PUP") or bool(tag and league.settings.get(IR_SETTING.get(tag, "")))
-
     return [str(pid) for pid in (roster_row.get("players") or [])
-            if str(pid) in active and eligible(str(pid))][:spare]
+            if str(pid) in active and ir_eligible(league, status.get(str(pid)))][:spare]
 
 
 def locked_teams(client: SleeperClient, season: str, week: int) -> set[str]:

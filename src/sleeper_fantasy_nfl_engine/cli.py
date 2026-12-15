@@ -34,6 +34,7 @@ from .waivers import (
     droppable_ids,
     forced_drops,
     ir_moves,
+    ir_stuck,
     load_horizon,
     locked_teams,
     open_roster_spots,
@@ -608,6 +609,12 @@ def waivers(
                 trending = {}
         with console.status(f"simulating {sims} seasons…"):
             runs = simulate(horizon, {p.player_id for p in roster + pool}, sims)
+            # A player on IR who no longer qualifies must come off it before
+            # Sleeper accepts any add, so plan as if he were back on the bench.
+            stuck = ir_stuck(sess.league, row, horizon.status, set(horizon.players))
+            if stuck:
+                row = {**row, "reserve": [pid for pid in (row.get("reserve") or [])
+                                          if str(pid) not in stuck]}
             to_ir = ir_moves(sess.league, row, horizon.status)
             payable = droppable_ids(row) - set(to_ir)
             # Over the limit, the releases come first: Sleeper accepts no other
@@ -654,6 +661,15 @@ def waivers(
             console.print(
                 f"[dim]{locked} free agents have already played this week; "
                 f"they are valued from week {horizon_weeks[0] + 1}.[/]"
+            )
+        for pid in stuck:
+            name = horizon.players[pid].name
+            fate = ("release him" if pid in {p.player_id for p, _ in released}
+                    else "activate him")
+            console.print(
+                f"[bold red]{name} is on injured reserve without a designation that "
+                f"qualifies.[/] Sleeper blocks every add until he comes off it: {fate}. "
+                f"The moves below assume you have."
             )
         for pid in to_ir:
             name = horizon.players[pid].name if pid in horizon.players else pid

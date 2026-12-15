@@ -37,6 +37,7 @@ from sleeper_fantasy_nfl_engine.waivers import (
     availability,
     bench_locked,
     ir_moves,
+    ir_stuck,
     plan_moves,
     load_horizon,
     remaining_weeks,
@@ -531,6 +532,13 @@ stash.settings["reserve_allow_out"] = 1
 assert ir_moves(stash, bench_row, {"c": "Out"}) == ["c"]
 assert ir_moves(stash, {"players": ["a", "b", "c"], "reserve": ["b"]}, {"c": "IR"}) == []
 print("PASS: a stashable player on the bench frees a spot when a reserve slot is open")
+
+# 11c2 - a player on IR who has lost his designation blocks every add. One
+# with no current projection is not judged: nothing says he has recovered.
+stuck_row = {"players": ["a", "b", "c"], "reserve": ["b", "c"]}
+assert ir_stuck(stash, stuck_row, {"b": "IR"}, known={"a", "b", "c"}) == ["c"]
+assert ir_stuck(stash, stuck_row, {"b": "IR"}, known={"a", "b"}) == []
+print("PASS: a player on IR without a qualifying designation is caught")
 
 # 11d - a free agent whose game has kicked off cannot score for you this
 # week, so he is valued from next week. Your own players are left alone.
